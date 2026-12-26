@@ -1,8 +1,8 @@
 // 試辦版（pilot.html）：改由 Supabase 收發漁船、船位與漁獲。index.html 不載入這個檔案。
 window.PILOT=true;document.documentElement.classList.add('pilot');
 const CFG=window.CLOUD_CFG||{},READY=/^https?:\/\/\S+$/.test(CFG.url||'')&&!!CFG.key&&!/^sb_secret_/.test(CFG.key);
-const MSG={BAD_CODE:'啟用碼不正確，請重新確認。',EXPIRED:'啟用碼已過期，請向水試所索取新碼。',REVOKED:'這台平板已被停用。',NOT_STAFF:'這個帳號沒有管理權限。',DUPLICATE:'這個漁船統一編號已經建檔',IN_USE:'這艘船已綁定過平板，只能停用，不能刪除',NET:'連線失敗，請檢查網路後再試。'};
-const why=e=>MSG[e.message]||'雲端服務回應錯誤：'+e.message;
+const MSG={BAD_CODE:'啟用碼不正確，請重新確認。',EXPIRED:'啟用碼已過期，請向水試所索取新碼。',REVOKED:'這台平板已被停用。',NOT_STAFF:'這個帳號沒有管理權限。',DUPLICATE:'這個漁船統一編號已經建檔',IN_USE:'這艘船已綁定過平板，只能停用，不能刪除',BAD_RULE:'適合度參數不正確，請檢查上下限。',NET:'連線失敗，請檢查網路後再試。'};
+const why=e=>MSG[e.message]||(/Could not find the function/.test(e.message)?'雲端資料庫尚未更新，請到 Supabase 重新執行 schema.sql。':'')||'雲端服務回應錯誤：'+e.message;
 let SES=null;try{SES=JSON.parse(sessionStorage.getItem('fishery-staff'))}catch(e){}
 const setSes=s=>{SES=s;try{s?sessionStorage.setItem('fishery-staff',JSON.stringify(s)):sessionStorage.removeItem('fishery-staff')}catch(e){}};
 async function api(path,body,bearer){let r;const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
@@ -16,9 +16,9 @@ async function staff(fn,body={}){if(!SES)throw Error('請先登入');try{if(SES.
   catch(e){if(e.status===401||e.message==='NOT_STAFF'||/refresh token/i.test(e.message))signOut(why(e));throw e}}
 
 // ---- 狀態：管理端資料只留在記憶體，不寫入瀏覽器 ----
-function pilotState(){let o=null;try{o=JSON.parse(localStorage.getItem(KEY))}catch(e){}const f=fresh();Object.assign(f,{ves:[],srvs:{},hauls:[],zones:[],msgs:[],log:[],role:'ana',page:'over'});for(const s of SP)Object.assign(f.rules[s],{stop:true,pub:null});
+function pilotState(){let o=null;try{o=JSON.parse(localStorage.getItem(KEY))}catch(e){}const f=fresh();Object.assign(f,{ves:[],srvs:{},hauls:[],zones:[],msgs:[],log:[],role:'ana',page:'over'});for(const s of SP)Object.assign(f.rules[s],{stop:false,pub:null});
   Object.assign(f.ship,{vid:null,me:null,token:'',dev:'',gps:'sim',iv:10,mine:[],msgs:[],zones:[],spots:[],sent:0,ok:0});if(o?.ship){Object.assign(f.ship,o.ship,{fix:null,dl:null,go:false});f.view=o.view||f.view}
-  f.F.v={id:'',name:'',no:'',gear:'拖網'};ROLE.ana=['管理人員',['over','ves','mon','cat','map','wx','log']];delete DOCK.msg;S=f}
+  f.F.v={id:'',name:'',no:'',gear:'拖網'};ROLE.ana=['管理人員',['over','ves','mon','cat','prod','map','wx','log']];delete DOCK.msg;S=f}
 const pilotSave=()=>{try{localStorage.setItem(KEY,JSON.stringify({ship:{...S.ship,dl:null},view:S.view}))}catch(e){}};
 
 // ---- 漁船端上傳 ----
@@ -30,6 +30,7 @@ async function pilotShip(){const s=S.ship,tk=s.token,now=Date.now();if(!READY||!
   shipBusy=true;const P=s.tq.slice(0,one?1:200),Q=one&&P.length?[]:s.q.slice(0,one?1:50);
   try{const r=await api('/rest/v1/rpc/fis_report',{p_token:tk,p_positions:P.map(p=>({id:p.id,t:p.t,lon:p.lon,lat:p.lat,spd:p.spd,hdg:p.hdg,acc:p.acc??null,src:p.src})),p_hauls:Q.map(h=>({id:h.id,t:h.t,lon:h.lon,lat:h.lat,gear:h.gear,hours:h.hours,sst:h.sst,it:h.it}))});
     if(s.token!==tk)return;const a=new Set(P.map(p=>p.id)),b=new Set(Q.map(h=>h.id));s.tq=s.tq.filter(p=>!a.has(p.id));s.q=s.q.filter(h=>!b.has(h.id));s.sent+=P.length;s.ok=Date.now();s.net='4g';fail=0;one=false;s.me={name:r.name,no:r.no,gear:r.gear};
+    if(r.rules&&JSON.stringify(r.rules)!==JSON.stringify(s.rules)){s.rules=r.rules;if(s.pack)s.pack.rules={...r.rules};drawShip()}
     for(const h of s.mine)h.st=r.hauls[h.id]||h.st;if(Q.length)toast(`${Q.length} 筆漁獲已上傳岸端`);if(s.tq.length||s.q.length)wait1=0}
   catch(e){if(s.token!==tk)return;if(e.message==='REVOKED'){release(true);toast('這台平板已被岸端停用');all();return}
     if(e.status===400){if(one){if(P.length)s.tq=s.tq.slice(1);else{const h=s.q.shift();const m=s.mine.find(x=>x.id===h.id);if(m)m.st='bad';toast('有一筆漁獲被岸端拒收，請重新填報')}}one=!one||s.tq.length+s.q.length>0;wait1=now+500}
@@ -40,7 +41,7 @@ async function pilotShip(){const s=S.ship,tk=s.token,now=Date.now();if(!READY||!
 let since=0,adminBusy=false,next=0,lastOk=0;const POS=new Map,HAUL=new Map,CODES={};
 function signOut(msg){setSes(null);since=0;POS.clear();HAUL.clear();for(const k in CODES)delete CODES[k];if(S)Object.assign(S,{ves:[],srvs:{},hauls:[],log:[]});if($('login')){$('l_err').textContent=msg||'';$('login').hidden=false}}
 async function pilotAdmin(force){if(!READY||!SES||adminBusy||(!force&&(Date.now()<next||S.view==='ship'||document.hidden)))return;adminBusy=true;next=Date.now()+5000;const me=SES;
-  try{const r=await staff('fis_sync',{p_since:since});if(!SES||SES.e!==me.e)return;const first=!since;since=r.now;lastOk=Date.now();let n=0;
+  try{const r=await staff('fis_sync',{p_since:since});if(!SES||SES.e!==me.e)return;const first=!since;since=r.now;U.oldsql=!r.rules;if(r.rules)for(const s of SP){const p=r.rules[s],q=S.rules[s];if(first&&p)Object.assign(q,p);q.pub=p?pick(p):null}lastOk=Date.now();let n=0;
     for(const p of r.positions)POS.set(p.id,p);for(const[k,p]of POS)if(p.t<Date.now()-25*H)POS.delete(k);for(const h of r.hauls){if(!HAUL.has(h.id))n++;HAUL.set(h.id,h)}
     const T={};for(const p of POS.values())(T[p.vid]||=[]).push(p);S.srvs={};
     S.ves=r.vessels.map(v=>{if(!v.exp)delete CODES[v.id];if(v.last)S.srvs[v.id]={...v.last,track:(T[v.id]||[]).sort((a,b)=>a.t-b.t)};return{id:v.id,name:v.name,no:v.no,gear:v.gear,st:v.st,dev:v.dev,bt:v.bt,exp:v.exp,code:CODES[v.id]||''}});
@@ -57,6 +58,7 @@ const PA={toves(){S.page='ves'},reset(){},
   voff(id){if(U.ask!==id){U.ask=id;return}U.ask='';act(async()=>{await staff('fis_vessel_off',{p_id:id});toast('已停用，平板下次連線時登出')})},
   vdel(id){if(U.ask!==id){U.ask=id;return}U.ask='';act(()=>staff('fis_vessel_del',{p_id:id}))},
   ok(id){act(()=>staff('fis_haul_review',{p_id:id,p_status:'ok'}))},back(id){act(()=>staff('fis_haul_review',{p_id:id,p_status:'back'}))},
+  pub(){const s=S.spec;act(async()=>{await staff('fis_rule_save',{p_species:s,p_rule:pick(S.rules[s])});toast(`${s}適合度圖已發布，漁船約 1 分鐘內收到`)})},stop(){const s=S.spec;act(async()=>{await staff('fis_rule_save',{p_species:s,p_rule:null});toast(`${s}適合度圖已停止發布`)})},
   bind(){pilotBind()},signout(){signOut('')},
   unbind(){const s=S.ship;if(U.ask!=='ub'){U.ask='ub';return}U.ask='';if(s.q.length||s.tq.length)return toast('還有資料未上傳，請連線並等待上傳完成');act(async()=>{await api('/rest/v1/rpc/fis_release',{p_token:s.token});release(false)})}};
 async function pilotBind(){U.aerr='';if(!READY){U.aerr='系統尚未連接雲端，暫時無法綁定。';return}

@@ -36,6 +36,10 @@ create index if not exists hauls_updated on fishery.hauls(updated);
 create index if not exists hauls_vt on fishery.hauls(vessel_id,t desc);
 create table if not exists fishery.log(id bigint generated always as identity primary key, t timestamptz not null default now(), who text not null, what text not null);
 
+-- 已核可的漁場適合度參數，每魚種一筆；漁船端只拿得到這裡的內容
+create table if not exists fishery.rules(species text primary key check(char_length(species) between 1 and 10), rule jsonb not null, who text not null, t timestamptz not null default now());
+
+alter table fishery.rules enable row level security;
 alter table fishery.staff enable row level security;
 alter table fishery.vessels enable row level security;
 alter table fishery.devices enable row level security;
@@ -100,7 +104,8 @@ begin
   update fishery.devices set seen=now() where id=d.id;
   select * into v from fishery.vessels where id=d.vessel_id;
   return jsonb_build_object('now',fishery.ms(now()),'name',v.name,'no',v.no,'gear',v.gear,
-    'hauls',coalesce((select jsonb_object_agg(id,status) from fishery.hauls where vessel_id=d.vessel_id and t>now()-interval '30 days'),'{}'));
+    'hauls',coalesce((select jsonb_object_agg(id,status) from fishery.hauls where vessel_id=d.vessel_id and t>now()-interval '30 days'),'{}'),
+    'rules',coalesce((select jsonb_object_agg(species,rule) from fishery.rules),'{}'));
 end $$;
 
 create or replace function public.fis_release(p_token text) returns void language plpgsql security definer set search_path='' as $$
@@ -118,6 +123,7 @@ declare s timestamptz:=to_timestamp(greatest(coalesce(p_since,0)-30000,0)/1000.0
 begin
   perform fishery.need_staff();
   return jsonb_build_object('now',fishery.ms(q),
+   'rules',coalesce((select jsonb_object_agg(species,rule) from fishery.rules),'{}'),
    'vessels',coalesce((select jsonb_agg(jsonb_build_object('id',v.id,'name',v.name,'no',v.no,'gear',v.gear,'st',v.status,'exp',case when v.code_hash is not null then fishery.ms(v.code_exp) end,
       'dev',upper(left(d.id::text,6)),'bt',fishery.ms(d.bound),'last',(select jsonb_build_object('t',fishery.ms(p.t),'lon',p.lon,'lat',p.lat,'spd',p.spd,'hdg',p.hdg,'src',p.src) from fishery.positions p where p.vessel_id=v.id order by p.t desc limit 1)) order by v.created desc)
       from fishery.vessels v left join lateral(select * from fishery.devices x where x.vessel_id=v.id order by x.bound desc limit 1) d on true),'[]'),
@@ -169,10 +175,28 @@ begin
   insert into fishery.log(who,what) select w,case p_status when 'ok' then '核可' else '退回' end||v.name||'漁獲回報' from fishery.hauls h join fishery.vessels v on v.id=h.vessel_id where h.id=p_id;
 end $$;
 
+-- 核可並發布適合度參數；p_rule 為 null 時停止發布
+create or replace function public.fis_rule_save(p_species text,p_rule jsonb) returns void language plpgsql security definer set search_path='' as $$
+declare w text:=fishery.need_staff(); k text; r jsonb:='{}';
+begin
+  if p_rule is null or p_rule='null'::jsonb then
+    delete from fishery.rules where species=p_species; if not found then return; end if;
+    insert into fishery.log(who,what) values(w,'停止發布'||p_species||'適合度圖'); return;
+  end if;
+  if p_species is null or p_species not in('鯖魚','白帶魚','烏魚','鰹魚','鎖管') then raise exception 'BAD_RULE'; end if;
+  foreach k in array array['lo','hi','wf','km','cl','ch','wc'] loop
+    if jsonb_typeof(p_rule->k) is distinct from 'number' or (p_rule->>k)::numeric not between 0 and 1000 then raise exception 'BAD_RULE'; end if;
+    r:=r||jsonb_build_object(k,p_rule->k);
+  end loop;
+  if (r->>'lo')::numeric>(r->>'hi')::numeric or (r->>'cl')::numeric>(r->>'ch')::numeric or (r->>'cl')::numeric<=0 or (r->>'km')::numeric<=0 or (r->>'wf')::numeric>100 or (r->>'wc')::numeric>100 then raise exception 'BAD_RULE'; end if;
+  insert into fishery.rules(species,rule,who) values(p_species,r,w) on conflict(species) do update set rule=excluded.rule,who=excluded.who,t=now();
+  insert into fishery.log(who,what) values(w,'核可並發布'||p_species||'適合度圖');
+end $$;
+
 -- ---- 權限：先全部收回，再個別開放 ----
 revoke all on all tables in schema fishery from public,anon,authenticated;
 revoke execute on all functions in schema fishery from public,anon,authenticated;
-revoke execute on function public.fis_enroll(text),public.fis_report(text,jsonb,jsonb),public.fis_release(text),public.fis_sync(bigint),public.fis_vessel_save(uuid,text,text,text),public.fis_vessel_code(uuid),public.fis_vessel_off(uuid),public.fis_vessel_del(uuid),public.fis_haul_review(uuid,text) from public,anon,authenticated;
+revoke execute on function public.fis_enroll(text),public.fis_report(text,jsonb,jsonb),public.fis_release(text),public.fis_sync(bigint),public.fis_vessel_save(uuid,text,text,text),public.fis_vessel_code(uuid),public.fis_vessel_off(uuid),public.fis_vessel_del(uuid),public.fis_haul_review(uuid,text),public.fis_rule_save(text,jsonb) from public,anon,authenticated;
 grant execute on function public.fis_enroll(text),public.fis_report(text,jsonb,jsonb),public.fis_release(text) to anon,authenticated;
-grant execute on function public.fis_sync(bigint),public.fis_vessel_save(uuid,text,text,text),public.fis_vessel_code(uuid),public.fis_vessel_off(uuid),public.fis_vessel_del(uuid),public.fis_haul_review(uuid,text) to authenticated;
+grant execute on function public.fis_sync(bigint),public.fis_vessel_save(uuid,text,text,text),public.fis_vessel_code(uuid),public.fis_vessel_off(uuid),public.fis_vessel_del(uuid),public.fis_haul_review(uuid,text),public.fis_rule_save(text,jsonb) to authenticated;
 notify pgrst,'reload schema';
