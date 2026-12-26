@@ -11,9 +11,9 @@ function curAt(lon,lat,c){if(!c)return null;const x=(lon-CU.w)/CU.d,y=(CU.n-lat)
   if(w<.5)return null;const q=CU.q*KN/w;u*=q;v*=q;return{kn:Math.hypot(u,v),dir:(Math.atan2(u,v)*180/Math.PI+360)%360}}
 const flowTxt=r=>!r?'無海流資料':r.kn<.1?'海流微弱':`海流 <b>${r.kn.toFixed(1)} 節</b>，流向${FD[Math.round(r.dir/22.5)%16]}`;
 const flowName=c=>c.m==='day'?`日平均，${md(c.t).split(' ')[0]}`:`含潮流，${md(c.t)}`;
-function flowDraw(M,g,c){const st=[1/12,1/6,.25,.5,1,2].find(s=>s*M.k*.914>=36)||2,sp=st*M.k*.914,A=M.ll(0,0),B=M.ll(M.W,M.H),P=[];
-  for(let a=Math.ceil(B[1]/st)*st;a<=A[1];a+=st)for(let l=Math.ceil(A[0]/st)*st;l<=B[0];l+=st){if(isLand(l,a))continue;const r=curAt(l,a,c);if(!r||r.kn<.1)continue;const n=Math.min(sp*1.05,7+r.kn*12)/2,s=Math.sin(rad(r.dir)),q=-Math.cos(rad(r.dir)),[x,y]=M.xy(l,a),h=Math.min(7,3+n*.35);P.push([x-s*n,y-q*n,x+s*n,y+q*n,s,q,h])}
-  for(const[k,w]of[['#ffffffd0',4],['#1b1464',1.7]]){g.strokeStyle=k;g.lineWidth=w;g.beginPath();for(const[x,y,X,Y,s,q,h]of P){g.moveTo(x,y);g.lineTo(X,Y);g.moveTo(X-(s*.85-q*.55)*h,Y-(q*.85+s*.55)*h);g.lineTo(X,Y);g.lineTo(X-(s*.85+q*.55)*h,Y-(q*.85-s*.55)*h)}g.stroke()}}
+function flowDraw(M,g,c){const st=[1/12,1/6,.25,.5,1,2].find(s=>s*M.k*.914>=42)||2,sp=st*M.k*.914,A=M.ll(0,0),B=M.ll(M.W,M.H),P=[];
+  for(let a=Math.ceil(B[1]/st)*st;a<=A[1];a+=st)for(let l=Math.ceil(A[0]/st)*st;l<=B[0];l+=st){if(isLand(l,a))continue;const r=curAt(l,a,c);if(!r||r.kn<.1)continue;const n=Math.min(130,8+r.kn*30)/2,s=Math.sin(rad(r.dir)),q=-Math.cos(rad(r.dir)),[x,y]=M.xy(l,a),h=Math.min(8,3+n*.25);P.push([x-s*n,y-q*n,x+s*n,y+q*n,s,q,h])}
+  for(const[k,w]of[['#ffffffc0',2.6],['#1b1464',1.1]]){g.strokeStyle=k;g.lineWidth=w;g.beginPath();for(const[x,y,X,Y,s,q,h]of P){g.moveTo(x,y);g.lineTo(X,Y);g.moveTo(X-(s*.85-q*.55)*h,Y-(q*.85+s*.55)*h);g.lineTo(X,Y);g.lineTo(X-(s*.85+q*.55)*h,Y-(q*.85-s*.55)*h)}g.stroke()}}
 
 // 管理端：U.cur 為 0、day、tide；U.cd 日期；U.ch 幾小時後
 const flowSel=()=>!CU||!U.cur?null:U.cur==='day'?flowAt('day',U.cd&&CU.day.t.includes(U.cd)?U.cd*1000:S.now):flowAt('tide',S.now+U.ch*36e5);
