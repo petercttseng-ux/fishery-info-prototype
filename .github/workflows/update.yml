@@ -1,8 +1,8 @@
 name: 更新資料與網站
 on:
   schedule:
-    - cron: '43 21 * * *'      # 臺灣 05:43：全部資料
-    - cron: '13 3,9,15 * * *'  # 臺灣 11:13、17:13、23:13：只更新氣象海象
+    - cron: '37 21 * * *'      # 臺灣 05:37
+    - cron: '22 3,9,15 * * *'  # 臺灣 11:22、17:22、23:22
   workflow_dispatch:
   push:
     branches: [main]
@@ -24,7 +24,6 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     env:
       HAS_CM: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME != '' && secrets.COPERNICUSMARINE_SERVICE_PASSWORD != '' }}
-      FULL: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '43 21 * * *' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,20 +34,24 @@ jobs:
           cache: pip
       - name: 取得目前線上的資料
         run: python .github/選用最新資料.py
+      - name: 判斷是否更新衛星與海流（超過 18 小時未更新才執行）
+        id: need
+        run: python .github/選用最新資料.py --need >> "$GITHUB_OUTPUT"
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
       - name: 更新氣象海象（中央氣象署）
         id: cwa
-        if: github.event_name != 'push'
         continue-on-error: true
         timeout-minutes: 5
         run: python 更新氣象.py
       - name: 安裝衛星與海流資料套件
         id: pip
-        if: env.FULL == 'true' && env.HAS_CM == 'true'
+        if: steps.need.outputs.full == 'true' && env.HAS_CM == 'true'
         continue-on-error: true
         run: pip install -q -r requirements.txt
       - name: 更新海流（Copernicus）
         id: cur
-        if: env.FULL == 'true' && env.HAS_CM == 'true'
+        if: steps.need.outputs.full == 'true' && env.HAS_CM == 'true'
         continue-on-error: true
         timeout-minutes: 8
         env:
@@ -57,7 +60,7 @@ jobs:
         run: python 更新海流.py
       - name: 更新水溫、水色與鋒面（Copernicus）
         id: sst
-        if: env.FULL == 'true' && env.HAS_CM == 'true'
+        if: steps.need.outputs.full == 'true' && env.HAS_CM == 'true'
         continue-on-error: true
         timeout-minutes: 12
         env:

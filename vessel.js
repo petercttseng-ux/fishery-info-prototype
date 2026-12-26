@@ -17,7 +17,7 @@ function issue(v){v.code=newCode();v.exp=S.now+CODEDAYS*DAY;if(v.st==='off')v.st
 
 // ---- 漁船端：綁定 ----
 function actPage(){return`<h2>綁定漁船</h2><p>${U.rev?'這台平板已被岸端停用。如需繼續使用，請向水試所索取新的啟用碼。':'請輸入水試所提供的啟用碼。綁定後不必每次登入。'}</p><label for="a_code">啟用碼<input id="a_code" data-i="a_code" placeholder="例如 ${window.PILOT?'ABCDE-23456':'ABCD-2345'}" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" style="font-size:24px;text-align:center;letter-spacing:.08em"></label>${U.aerr?`<div class="warn" role="alert">${esc(U.aerr)}</div>`:''}<div class="big">${B('bind','綁定這台平板','','go','style="width:100%"')}</div><small>啟用碼由管理端「漁船管理」產生，首次綁定須連線。</small>`}
-function release(revoked){const s=S.ship;gpsStop();Object.assign(s,{vid:null,token:'',me:null,dev:'',go:false,dest:null,gps:'sim',fix:null,track:[],tq:[],q:[],mine:[],msgs:[],zones:window.PILOT?[]:null,zv:0,spots:[],dl:null});U.rev=revoked;U.sheet='';U.spt=null;U.ac=U.aerr=''}
+function release(revoked){const s=S.ship;gpsStop();Object.assign(s,{vid:null,token:'',me:null,dev:'',go:false,dest:null,gps:'sim',fix:null,track:[],tq:[],q:[],mine:[],msgs:[],inbox:[],rd:[],mv:0,zones:window.PILOT?[]:null,zv:0,spots:[],dl:null});U.rev=revoked;U.sheet='';U.spt=null;U.ac=U.aerr=''}
 const fails=[];
 function bind(){const s=S.ship;U.aerr='';if(s.net==='off'){U.aerr='目前離線，請先連線再綁定。';return}const now=Date.now();while(fails.length&&now-fails[0]>6e4)fails.shift();if(fails.length>=5){U.aerr='輸入錯誤次數過多，請一分鐘後再試。';return}
   const c=(U.ac||'').toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/^(.{4})/,'$1-'),v=c.length===9&&S.ves.find(x=>x.code===c);

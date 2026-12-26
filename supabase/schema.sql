@@ -39,6 +39,14 @@ create table if not exists fishery.log(id bigint generated always as identity pr
 -- 已核可的漁場適合度參數，每魚種一筆；漁船端只拿得到這裡的內容
 create table if not exists fishery.rules(species text primary key check(char_length(species) between 1 and 10), rule jsonb not null, who text not null, t timestamptz not null default now());
 
+-- 訊息與收件紀錄。發送當下已綁定的漁船各有一筆收件紀錄
+create table if not exists fishery.messages(id uuid primary key, vessel_id uuid references fishery.vessels(id) on delete cascade, pri text not null check(pri in('一般','緊急')), body text not null check(char_length(body) between 1 and 1000), who text not null, t timestamptz not null default clock_timestamp());
+create table if not exists fishery.receipts(message_id uuid not null references fishery.messages(id) on delete cascade, vessel_id uuid not null references fishery.vessels(id) on delete cascade, got timestamptz, read timestamptz, primary key(message_id,vessel_id));
+create index if not exists receipts_v on fishery.receipts(vessel_id);
+create index if not exists messages_t on fishery.messages(t desc);
+
+alter table fishery.messages enable row level security;
+alter table fishery.receipts enable row level security;
 alter table fishery.rules enable row level security;
 alter table fishery.staff enable row level security;
 alter table fishery.vessels enable row level security;
@@ -105,7 +113,19 @@ begin
   select * into v from fishery.vessels where id=d.vessel_id;
   return jsonb_build_object('now',fishery.ms(now()),'name',v.name,'no',v.no,'gear',v.gear,
     'hauls',coalesce((select jsonb_object_agg(id,status) from fishery.hauls where vessel_id=d.vessel_id and t>now()-interval '30 days'),'{}'),
-    'rules',coalesce((select jsonb_object_agg(species,rule) from fishery.rules),'{}'));
+    'rules',coalesce((select jsonb_object_agg(species,rule) from fishery.rules),'{}'),
+    'msgv',coalesce((select fishery.ms(max(m.t)) from fishery.receipts r join fishery.messages m on m.id=r.message_id where r.vessel_id=d.vessel_id and m.t>now()-interval '30 days'),0));
+end $$;
+
+-- 收訊息：回傳近 30 天最新 50 則並記為送達；p_read 為已讀的訊息編號
+create or replace function public.fis_inbox(p_token text,p_read jsonb default '[]') returns jsonb language plpgsql security definer set search_path='' as $$
+declare d fishery.devices:=fishery.device(p_token);
+begin
+  if jsonb_typeof(p_read) is distinct from 'array' or jsonb_array_length(p_read)>200 then raise exception 'TOO_MANY'; end if;
+  update fishery.receipts set read=now(),got=coalesce(got,now()) where vessel_id=d.vessel_id and read is null and message_id in(select x::uuid from jsonb_array_elements_text(p_read) x);
+  update fishery.receipts r set got=now() from fishery.messages m where m.id=r.message_id and r.vessel_id=d.vessel_id and r.got is null and m.t>now()-interval '30 days';
+  return coalesce((select jsonb_agg(jsonb_build_object('id',q.id,'t',fishery.ms(q.t),'pri',q.pri,'text',q.body,'read',q.read is not null) order by q.t) from
+    (select m.*,r.read from fishery.receipts r join fishery.messages m on m.id=r.message_id where r.vessel_id=d.vessel_id and m.t>now()-interval '30 days' order by m.t desc limit 50) q),'[]');
 end $$;
 
 create or replace function public.fis_release(p_token text) returns void language plpgsql security definer set search_path='' as $$
@@ -124,6 +144,7 @@ begin
   perform fishery.need_staff();
   return jsonb_build_object('now',fishery.ms(q),
    'rules',coalesce((select jsonb_object_agg(species,rule) from fishery.rules),'{}'),
+   'msgv',(select count(*)||'-'||count(r.got)||'-'||count(r.read)||'-'||coalesce(fishery.ms(max(m.t)),0) from fishery.messages m left join fishery.receipts r on r.message_id=m.id where m.t>now()-interval '30 days'),
    'vessels',coalesce((select jsonb_agg(jsonb_build_object('id',v.id,'name',v.name,'no',v.no,'gear',v.gear,'st',v.status,'exp',case when v.code_hash is not null then fishery.ms(v.code_exp) end,
       'dev',upper(left(d.id::text,6)),'bt',fishery.ms(d.bound),'last',(select jsonb_build_object('t',fishery.ms(p.t),'lon',p.lon,'lat',p.lat,'spd',p.spd,'hdg',p.hdg,'src',p.src) from fishery.positions p where p.vessel_id=v.id order by p.t desc limit 1)) order by v.created desc)
       from fishery.vessels v left join lateral(select * from fishery.devices x where x.vessel_id=v.id order by x.bound desc limit 1) d on true),'[]'),
@@ -193,10 +214,33 @@ begin
   insert into fishery.log(who,what) values(w,'核可並發布'||p_species||'適合度圖');
 end $$;
 
+-- 發送訊息；p_vessel 為 null 時發給全部已綁定的漁船。同一編號重送不會重複發送
+create or replace function public.fis_msg_send(p_id uuid,p_vessel uuid,p_pri text,p_text text) returns int language plpgsql security definer set search_path='' as $$
+declare w text:=fishery.need_staff(); b text:=trim(coalesce(p_text,'')); n int;
+begin
+  if p_id is null or char_length(b) not between 1 and 1000 or p_pri is null or p_pri not in('一般','緊急') then raise exception 'BAD_MSG'; end if;
+  insert into fishery.messages(id,vessel_id,pri,body,who) values(p_id,p_vessel,p_pri,b,w) on conflict(id) do nothing;
+  if not found then return (select count(*)::int from fishery.receipts where message_id=p_id); end if;
+  insert into fishery.receipts(message_id,vessel_id) select p_id,v.id from fishery.vessels v where v.status='on' and (p_vessel is null or v.id=p_vessel);
+  get diagnostics n=row_count;
+  if n=0 then raise exception 'NO_TARGET'; end if;
+  insert into fishery.log(who,what) values(w,'發送'||case p_pri when '緊急' then '緊急' else '' end||'訊息給'||coalesce((select name from fishery.vessels where id=p_vessel),'全體漁船'));
+  return n;
+exception when foreign_key_violation then raise exception 'NO_TARGET';
+end $$;
+
+create or replace function public.fis_messages() returns jsonb language plpgsql stable security definer set search_path='' as $$
+begin
+  perform fishery.need_staff();
+  return coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'to',coalesce(m.vessel_id::text,'all'),'name',(select name from fishery.vessels where id=m.vessel_id),'pri',m.pri,'text',m.body,'who',m.who,'t',fishery.ms(m.t),
+      'r',coalesce((select jsonb_agg(jsonb_build_object('name',v.name,'got',fishery.ms(r.got),'read',fishery.ms(r.read)) order by v.name) from fishery.receipts r join fishery.vessels v on v.id=r.vessel_id where r.message_id=m.id),'[]')) order by m.t)
+    from (select * from fishery.messages where t>now()-interval '30 days' order by t desc limit 100) m),'[]');
+end $$;
+
 -- ---- 權限：先全部收回，再個別開放 ----
 revoke all on all tables in schema fishery from public,anon,authenticated;
 revoke execute on all functions in schema fishery from public,anon,authenticated;
-revoke execute on function public.fis_enroll(text),public.fis_report(text,jsonb,jsonb),public.fis_release(text),public.fis_sync(bigint),public.fis_vessel_save(uuid,text,text,text),public.fis_vessel_code(uuid),public.fis_vessel_off(uuid),public.fis_vessel_del(uuid),public.fis_haul_review(uuid,text),public.fis_rule_save(text,jsonb) from public,anon,authenticated;
-grant execute on function public.fis_enroll(text),public.fis_report(text,jsonb,jsonb),public.fis_release(text) to anon,authenticated;
-grant execute on function public.fis_sync(bigint),public.fis_vessel_save(uuid,text,text,text),public.fis_vessel_code(uuid),public.fis_vessel_off(uuid),public.fis_vessel_del(uuid),public.fis_haul_review(uuid,text),public.fis_rule_save(text,jsonb) to authenticated;
+revoke execute on function public.fis_enroll(text),public.fis_report(text,jsonb,jsonb),public.fis_release(text),public.fis_sync(bigint),public.fis_vessel_save(uuid,text,text,text),public.fis_vessel_code(uuid),public.fis_vessel_off(uuid),public.fis_vessel_del(uuid),public.fis_haul_review(uuid,text),public.fis_rule_save(text,jsonb),public.fis_inbox(text,jsonb),public.fis_msg_send(uuid,uuid,text,text),public.fis_messages() from public,anon,authenticated;
+grant execute on function public.fis_enroll(text),public.fis_report(text,jsonb,jsonb),public.fis_release(text),public.fis_inbox(text,jsonb) to anon,authenticated;
+grant execute on function public.fis_sync(bigint),public.fis_vessel_save(uuid,text,text,text),public.fis_vessel_code(uuid),public.fis_vessel_off(uuid),public.fis_vessel_del(uuid),public.fis_haul_review(uuid,text),public.fis_rule_save(text,jsonb),public.fis_msg_send(uuid,uuid,text,text),public.fis_messages() to authenticated;
 notify pgrst,'reload schema';
