@@ -1,0 +1,84 @@
+name: 更新資料與網站
+on:
+  schedule:
+    - cron: '43 21 * * *'      # 臺灣 05:43：全部資料
+    - cron: '13 3,9,15 * * *'  # 臺灣 11:13、17:13、23:13：只更新氣象海象
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      HAS_CM: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME != '' && secrets.COPERNICUSMARINE_SERVICE_PASSWORD != '' }}
+      FULL: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '43 21 * * *' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: 取得目前線上的資料
+        run: python .github/選用最新資料.py
+      - name: 更新氣象海象（中央氣象署）
+        id: cwa
+        if: github.event_name != 'push'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python 更新氣象.py
+      - name: 安裝衛星與海流資料套件
+        id: pip
+        if: env.FULL == 'true' && env.HAS_CM == 'true'
+        continue-on-error: true
+        run: pip install -q -r requirements.txt
+      - name: 更新海流（Copernicus）
+        id: cur
+        if: env.FULL == 'true' && env.HAS_CM == 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          COPERNICUSMARINE_SERVICE_USERNAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
+          COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
+        run: python 更新海流.py
+      - name: 更新水溫、水色與鋒面（Copernicus）
+        id: sst
+        if: env.FULL == 'true' && env.HAS_CM == 'true'
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          COPERNICUSMARINE_SERVICE_USERNAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
+          COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
+        run: python 更新圖資.py
+      - name: 檢查資料並整理網站檔案
+        run: |
+          python .github/選用最新資料.py --check
+          for f in *.js; do node --check "$f"; done
+          mkdir _site && cp *.html *.js _site/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v5
+        id: deploy
+      - name: 回報結果
+        env:
+          R: 氣象 ${{ steps.cwa.outcome }}，套件 ${{ steps.pip.outcome }}，海流 ${{ steps.cur.outcome }}，水溫水色 ${{ steps.sst.outcome }}
+          FAILED: ${{ contains(steps.*.outcome, 'failure') }}
+        run: |
+          echo "$R" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$HAS_CM" != true ]; then echo "::notice::尚未設定 Copernicus 帳號，只更新氣象海象"; fi
+          if [ "$FAILED" = true ]; then echo "::error::有資料更新失敗，網站沿用上次的資料"; exit 1; fi

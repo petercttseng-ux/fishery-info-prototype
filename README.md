@@ -24,12 +24,21 @@
 2. 船上的手機或平板開啟漁船端，輸入啟用碼，並允許使用位置。
 3. 船位依設定間隔上傳。斷線時先存在裝置，連線後補傳。
 
+## 自動更新
+
+由 [GitHub Actions](https://github.com/petercttseng-ux/fishery-info-prototype/actions/workflows/update.yml) 執行，不需要開啟任何電腦。
+
+- 每天約 05:43（臺灣時間）更新全部資料，約 11:13、17:13、23:13 再更新氣象海象。
+- 水溫、水色與海流需要 Copernicus Marine 帳號。請在儲存庫的 Settings > Secrets and variables > Actions 新增 `COPERNICUSMARINE_SERVICE_USERNAME` 與 `COPERNICUSMARINE_SERVICE_PASSWORD`。未設定時只更新氣象海象。
+- 某項下載失敗時，網站沿用上次的資料，該次執行會標示為失敗。
+- 儲存庫 60 天沒有變動時，GitHub 會停用排程，須到上面的頁面重新啟用。
+
 ## 限制
 
 - 網頁定位時須保持頁面開啟。鎖定螢幕或切換程式後可能停止回報，正式版應改為 Android 程式。
 - 管制區派送、適合度圖審核、速報與訊息只在展示版，試辦版尚未接上雲端。
 - 所有管理帳號權限相同，可看到全部船位與漁獲。
-- 衛星圖資與氣象資料不會自動更新，須執行 `更新圖資.py`、`更新海流.py` 與 `更新氣象.py`。海流預報只到更新後約 3 天。
+- 海流預報只到更新後約 3 天，超過時畫面會提示。
 - Supabase 免費專案閒置一週會暫停。
 
 ## 資料來源
