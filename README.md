@@ -29,11 +29,12 @@
 - 網頁定位時須保持頁面開啟。鎖定螢幕或切換程式後可能停止回報，正式版應改為 Android 程式。
 - 管制區派送、適合度圖審核、速報與訊息只在展示版，試辦版尚未接上雲端。
 - 所有管理帳號權限相同，可看到全部船位與漁獲。
-- 衛星圖資與氣象資料不會自動更新，須執行 `更新圖資.py` 與 `更新氣象.py`。
+- 衛星圖資與氣象資料不會自動更新，須執行 `更新圖資.py`、`更新海流.py` 與 `更新氣象.py`。海流預報只到更新後約 3 天。
 - Supabase 免費專案閒置一週會暫停。
 
 ## 資料來源
 
 - 水溫與水色：Generated using E.U. Copernicus Marine Service Information（OSTIA、ODYSSEA、Ocean Colour）。圖面經重新取樣與鋒面計算。
+- 海流：Generated using E.U. Copernicus Marine Service Information（Global Ocean Physics Analysis and Forecast，1/12°）。為數值模式結果，近岸誤差較大。
 - 氣象與海象：中央氣象署氣象資料開放平臺，依政府資料開放授權條款使用。
 - 海岸線：Natural Earth。

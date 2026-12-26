@@ -37,16 +37,17 @@ function suit(rule,zones){
     const c=Math.cos(rad(p[1]))*4*DX*111.3*4*DY*110.9;sea+=c;if(s>=.7)area+=c}
   const r={f:o,area,sea};if(sfCache.size>30)sfCache.clear();sfCache.set(key,r);return r}
 
-const RAMP=[[34,57,138],[52,124,186],[122,197,200],[238,229,163],[242,164,88],[196,58,44]],SR=[[236,243,244],[150,205,200],[40,140,135],[5,72,82]],CR=[[38,34,98],[30,92,150],[40,160,150],[160,205,90],[250,230,90]];
+const RAMP=[[34,57,138],[52,124,186],[122,197,200],[238,229,163],[242,164,88],[196,58,44]],SR=[[236,243,244],[150,205,200],[40,140,135],[5,72,82]],VR=[[240,244,250],[150,196,222],[96,130,200],[120,60,160],[170,20,90]],CR=[[38,34,98],[30,92,150],[40,160,150],[160,205,90],[250,230,90]];
 const ramp=(R,t)=>{t=Math.max(0,Math.min(.9999,t))*(R.length-1);const i=t|0,f=t-i;return R[i].map((c,k)=>c+(R[i+1][k]-c)*f)};
 const css=R=>'linear-gradient(90deg,'+R.map(c=>`rgb(${c})`).join()+')';
-const rc=new Map(),stp=L=>L.base==='suit'||L.base==='chl'?4:L.step||1;
+const rc=new Map(),stp=L=>L.base==='suit'||L.base==='chl'||L.base==='cur'?4:L.step||1;
 function raster(L){
-  const st=stp(L),key=JSON.stringify([L.base,L.lo,L.hi,st,L.enh,L.base==='suit'&&[L.rule,L.ban.map(z=>z.pts)]]);
+  const st=stp(L),key=JSON.stringify([L.base,L.lo,L.hi,st,L.enh,L.base==='cur'&&L.cur&&[L.cur.m,L.cur.i],L.base==='suit'&&[L.rule,L.ban.map(z=>z.pts)]]);
   if(rc.has(key))return rc.get(key);
   const w=Math.ceil(NX/st),h=Math.ceil(NY/st),c=document.createElement('canvas');c.width=w;c.height=h;const x2=c.getContext('2d'),im=x2.createImageData(w,h),d=im.data,S=L.base==='suit'&&suit(L.rule,L.ban).f;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*st*NX+x*st,j=(y*w+x)*4,v=(L.base==='obs'?OBS:SST)[i];let q;
     if(S){const s=S[y*w+x];if(s<0)continue;q=ramp(SR,s)}
+    else if(L.base==='cur'){if(SST[i]===255)continue;const r=curAt(G.w+x*st*DX,G.n-y*st*DY,L.cur);if(!r)continue;q=ramp(VR,r.kn/4)}
     else if(L.base==='chl'){const h=CHL[y*w+x];if(h===255)continue;q=ramp(CR,(h/70-2+1.3)/2.3)}
     else{if(v>=254)continue;const t=2+v/8;q=ramp(RAMP,(t-L.lo)/(L.hi-L.lo));if(L.enh&&(t<L.enh[0]||t>L.enh[1])){const g=(q[0]+q[1]+q[2])/3*.25+185;q=[g,g,g]}}
     d[j]=q[0];d[j+1]=q[1];d[j+2]=q[2];d[j+3]=255}
@@ -97,6 +98,7 @@ class SeaMap{
     if(L.iso){const I=iso(L.iso);g.strokeStyle='#14213a90';g.lineWidth=1;g.beginPath();for(const s of I){g.moveTo(...gx(s[1],s[2]));g.lineTo(...gx(s[3],s[4]))}g.stroke();
       const used=[];for(const s of I){if(s[0]%1)continue;const p=gx(s[1],s[2]);if(p[0]<20||p[1]<20||p[0]>W-20||p[1]>H-20||used.some(u=>Math.hypot(u[0]-p[0],u[1]-p[1])<115))continue;used.push(p);text(s[0]+'°',p[0]-8,p[1]+4)}}
     if(L.front){for(const[c,w]of[['#ffffffc0',5],['#14213a',2.2]]){g.strokeStyle=c;g.lineWidth=w;g.beginPath();for(const s of FSEG){g.moveTo(...gx(s[0],s[1]));g.lineTo(...gx(s[2],s[3]))}g.stroke()}}
+    if(L.cur)flowDraw(this,g,L.cur);
     g.restore();
     g.fillStyle='#ecdca8';g.strokeStyle='#7d6b35';g.lineWidth=1;g.beginPath();for(const p of G.land){for(let i=0;i<p.length;i+=2){const z=this.xy(p[i],p[i+1]);i?g.lineTo(...z):g.moveTo(...z)}g.closePath()}g.fill();g.stroke();
     const sp=this.k>420?.5:this.k<60?5:this.k<110?2:1,gl=()=>{g.strokeStyle='#14213a38';g.lineWidth=1};const A=this.ll(0,0),B=this.ll(W,H);
@@ -119,7 +121,7 @@ class SeaMap{
 const mdd=s=>+s.slice(5,7)+'/'+ +s.slice(8);
 const chlD=M.chl0===M.chl1?'資料日期 '+mdd(M.chl1):mdd(M.chl0)+' 至 '+mdd(M.chl1)+' 合成';
 function capFor(L,ex=''){const r=(c,a,b)=>`<div class="ramp" style="background:${css(c)}"></div><div class="rl"><span>${a}</span><span>${b}</span></div>`;
-  return(L.base==='suit'?`<b>${esc(L.sp)}漁場適合度</b>${r(SR,'低','高')}`:L.base==='none'?'':L.base==='chl'?`<b>葉綠素濃度</b>${r(CR,'0.05','10 mg/m³')}<div>${chlD}</div>`:`<b>${L.base==='obs'?'水溫（僅實際觀測）':'水溫（無缺漏）'}</b>${r(RAMP,L.lo+'°C',L.hi+'°C')}<div>資料日期 ${mdd(M.sst)}</div>`)+(L.front?'<div>黑線為鋒面</div>':'')+ex}
+  return(L.base==='suit'?`<b>${esc(L.sp)}漁場適合度</b>${r(SR,'低','高')}`:L.base==='none'?'':L.base==='cur'?`<b>海流流速</b>${r(VR,'0','4 節以上')}`:L.base==='chl'?`<b>葉綠素濃度</b>${r(CR,'0.05','10 mg/m³')}<div>${chlD}</div>`:`<b>${L.base==='obs'?'水溫（僅實際觀測）':'水溫（無缺漏）'}</b>${r(RAMP,L.lo+'°C',L.hi+'°C')}<div>資料日期 ${mdd(M.sst)}</div>`)+(L.front?'<div>黑線為鋒面</div>':'')+(L.cur?`<div>箭頭為海流（${flowName(L.cur)}）</div>`:L.curX?'<div>此時段沒有海流資料</div>':'')+ex}
 function profile(a,b,at){const n=80,v=[];for(let i=0;i<=n;i++)v.push(at(a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n));
   const ok=v.filter(x=>x!==null),D=nm(a,b);if(!ok.length)return'<small>這條線上沒有水溫資料。</small>';const lo=Math.floor(Math.min(...ok)),hi=Math.ceil(Math.max(...ok)+.01),W=600,H=130,x=i=>36+i/n*(W-46),y=t=>H-24-(t-lo)/(hi-lo)*(H-38);
   let p='',on=0;v.forEach((t,i)=>{if(t===null){on=0;return}p+=(on?'L':'M')+x(i).toFixed(1)+' '+y(t).toFixed(1);on=1});

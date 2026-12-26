@@ -47,7 +47,7 @@ async function pilotAdmin(force){if(!READY||!SES||adminBusy||(!force&&(Date.now(
     S.hauls=[...HAUL.values()].filter(h=>S.ves.some(v=>v.id===h.vid));S.log=r.log;if(n&&!first)toast(`收到 ${n} 筆漁獲回報`);
     const a=document.activeElement;if(!down&&!($('pan').contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))drawAdmin()}
   catch(e){}finally{adminBusy=false}}
-function pilotSync(){const s=S.ship;if(s.vid){if(CW)s.wx=CW.issue;pilotShip();if(!s.dl&&s.net!=='off'&&(!s.pack||nm([s.lon,s.lat],s.pack.c)>s.pack.range*15))startDl(true)}pilotAdmin();
+function pilotSync(){const s=S.ship;if(s.vid){if(CW)s.wx=CW.issue;pilotShip();if(!s.dl&&s.net!=='off'&&(!s.pack||flowOld(s)||nm([s.lon,s.lat],s.pack.c)>s.pack.range*15))startDl(true)}pilotAdmin();
   $('login').hidden=!!SES;$('cst').textContent=!READY?'尚未連接雲端':S.view==='ship'||!SES?'':lastOk?Date.now()-lastOk<20000?`即時更新中，${hm(lastOk)}`:`連線中斷，最後更新 ${hm(lastOk)}`:'連線中';$('out').hidden=!SES}
 const act=async f=>{try{await f();await pilotAdmin(true)}catch(e){toast(why(e))}all()};
 const PA={toves(){S.page='ves'},reset(){},
